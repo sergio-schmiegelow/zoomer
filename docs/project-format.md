@@ -56,7 +56,9 @@ the image paths; images themselves are not copied.
 For each pair, the first image's `next_points` and the second image's
 `prev_points` must have the same count. Each pair can independently use three
 points (affine) or four points (homography). Existing three-point projects
-remain supported.
+remain supported. An image between two pairs can have different counts in
+its `prev_points` and `next_points`. Projects with mismatched counts within a
+pair are rejected on load or save.
 
 Each duration is converted separately to a whole number of frames by
 truncating `FPS * seconds`. Preview and export include the two pauses.

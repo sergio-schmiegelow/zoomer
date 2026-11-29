@@ -30,6 +30,9 @@ The window title shows the current project name.
 | Options | Correlation threshold | Minimum image correlation (0.0–1.0, default 0.20) for accepting the result of *Find alignment points* |
 | Options | Auto alpha range | Automatically set each pair's alpha range to the largest recommended range (default on) |
 | Options | Auto open last project | Reopen the previous project on start |
+| Help | How to use | Open the in-app guide |
+| Help | Source code | Show the source repository link |
+| Help | License | Show license information and a link to the GPL |
 
 ## Workflow
 
@@ -45,12 +48,17 @@ The window title shows the current project name.
      same features in both images. The left editor edits `next_points`, the
      right one `prev_points`. Avoid duplicate or collinear marker positions
      when using four points.
+     Switching to four points preserves the first three and creates a fourth
+     marker in each image. Switching back to three removes the fourth;
+     selecting four again creates a new fourth marker. Use Undo to restore
+     the previous selection and markers.
    - Drag the frame by its edges to move it; drag the corners to resize it
      while keeping the video aspect ratio.
    - Mouse wheel zooms, dragging empty space pans. The buttons next to each
      editor fit everything, the markers or the frame. *Zoom all* uses the
      available space while keeping the frame and markers visible.
-   - *Find alignment points* proposes markers using SIFT feature matching.
+   - *Find alignment points* proposes the selected number of markers using
+     SIFT feature matching.
      A banner shows progress and can be interrupted; the project changes only
      when the search succeeds. After the search, the correlation of the two
      images is measured at the centre of the recommended alpha range (fusion

@@ -19,7 +19,13 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QDragEnterEvent, QPixmap, QWheelEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QMessageBox,
+    QTextBrowser,
+)
 
 from conftest import triangle
 from zoomer import __version__, gui, widgets
@@ -205,6 +211,76 @@ def test_window_and_splitter_resize_preserve_image_views(window):
     window.image_files_and_preview_area.moveSplitter(500, 1)
     QTest.qWait(20)
     assert views() == pytest.approx(original)
+
+
+class TestHelp:
+    @pytest.mark.parametrize(
+        ("label", "expected_text", "expected_link"),
+        [
+            ("How to use", "Align image pairs", None),
+            (
+                "Source code",
+                "source code",
+                "https://github.com/sergio-schmiegelow/zoomer",
+            ),
+            ("License", "GNU General Public", "gnu.org/licenses/gpl-3.0.html"),
+        ],
+    )
+    def test_menu_opens_help_page(
+        self, window, monkeypatch, label, expected_text, expected_link
+    ):
+        displayed = []
+
+        def capture_dialog(dialog):
+            browser = dialog.findChild(QTextBrowser)
+            displayed.append((dialog.windowTitle(), browser.toPlainText()))
+            if expected_link:
+                assert expected_link in browser.toHtml()
+            return 0
+
+        monkeypatch.setattr(QDialog, "exec", capture_dialog)
+        help_menu = next(
+            action.menu()
+            for action in window.menuBar().actions()
+            if action.text() == "&Help"
+        )
+        action = next(a for a in help_menu.actions() if a.text() == label)
+        action.trigger()
+        assert displayed[0][0] == label
+        assert expected_text in displayed[0][1]
+
+    def test_link_failure_is_reported(self, window, monkeypatch):
+        opened = []
+        warnings = []
+        url = QUrl("https://github.com/sergio-schmiegelow/zoomer")
+        monkeypatch.setattr(
+            gui.QDesktopServices,
+            "openUrl",
+            lambda url: opened.append(url.toString()) or False,
+        )
+        monkeypatch.setattr(
+            QMessageBox,
+            "warning",
+            lambda _parent, title, text: warnings.append((title, text)),
+        )
+
+        def click_link(dialog):
+            dialog.findChild(QTextBrowser).anchorClicked.emit(url)
+            return 0
+
+        monkeypatch.setattr(QDialog, "exec", click_link)
+        help_menu = next(
+            action.menu()
+            for action in window.menuBar().actions()
+            if action.text() == "&Help"
+        )
+        next(
+            action
+            for action in help_menu.actions()
+            if action.text() == "Source code"
+        ).trigger()
+        assert opened == [url.toString()]
+        assert warnings and url.toString() in warnings[0][1]
 
 
 class TestProjects:

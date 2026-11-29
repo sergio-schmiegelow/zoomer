@@ -7,10 +7,11 @@ from pathlib import Path
 from threading import Event
 
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, QThread, QTimer
-from PyQt6.QtGui import QKeySequence
+from PyQt6.QtGui import QDesktopServices, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
@@ -20,6 +21,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QSpinBox,
     QSplitter,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
     QWidgetAction,
@@ -48,6 +50,50 @@ from .widgets import (
 HISTORY_LIMIT = 10
 CFG_FILENAME = "zoomer.cfg"
 AUTOSAVE_FILENAME = "autosave.zmr"
+_HELP_PAGES = {
+    "How to use": """
+        <h2>Getting started</h2>
+        <p>Create or open a project from the File menu. Add images using
+        Add files or drag and drop; drag them in the list to reorder them.
+        Select an image and press Del to remove it.</p>
+        <h2>Align image pairs</h2>
+        <p>Use Previous pair and Next pair to select consecutive images.
+        Choose 3 points for affine alignment or 4 points for homography.
+        Drag matching markers to the same features in both images: red,
+        green, blue, and (for four points) yellow. Avoid duplicate or
+        collinear points. Find alignment points can propose matching
+        markers automatically.</p>
+        <p>Drag the frame edges to move it, or its corners to resize it.
+        Use the mouse wheel to zoom, drag empty space to pan, and use the
+        zoom buttons to fit the image, markers, or frame.</p>
+        <h2>Adjust and preview</h2>
+        <p>Use Fusion step to preview the transition and Alpha range to
+        set the cross-fade. Green boxes mark the recommended range; gray
+        boxes mark areas where both images do not fill the frame. Auto
+        selects the largest green range, or the full range if none exists.
+        The Video preview tab shows the complete zoom sequence.</p>
+        <h2>Save and export</h2>
+        <p>Use File &gt; Save project to save the project. Autosave provides
+        crash recovery but does not replace saving the named project. Set
+        the output size, format, frame rate, and duration with Video, then
+        use Export to render the video.</p>
+    """,
+    "Source code": """
+        <h2>Source code</h2>
+        <p>Zoomer's source code is available at
+        <a href="https://github.com/sergio-schmiegelow/zoomer">
+        https://github.com/sergio-schmiegelow/zoomer</a>.</p>
+    """,
+    "License": """
+        <h2>License</h2>
+        <p>Zoomer is free software licensed under the GNU General Public
+        License, version 3 or (at your option) any later version
+        (GPL-3.0-or-later). It comes without warranty.</p>
+        <p>Read the
+        <a href="https://www.gnu.org/licenses/gpl-3.0.html">GPL version 3</a>
+        or the LICENSE file in the source repository.</p>
+    """,
+}
 PREVIEW_INTERACTION_EVENTS = frozenset(
     (
         QEvent.Type.MouseButtonPress,
@@ -374,6 +420,35 @@ class MainApp(QMainWindow):
             "Reopen the last project automatically when the application "
             "starts."
         )
+        help_menu = self.menuBar().addMenu("&Help")
+        for title, content in _HELP_PAGES.items():
+            action = help_menu.addAction(title)
+            action.triggered.connect(
+                lambda _checked, title=title, content=content: (
+                    self._show_help_page(title, content)
+                )
+            )
+
+    def _show_help_page(self, title, content):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(640, 500)
+        layout = QVBoxLayout(dialog)
+        browser = QTextBrowser(dialog)
+        browser.setOpenLinks(False)
+        browser.setHtml(content)
+        browser.anchorClicked.connect(self._open_help_link)
+        layout.addWidget(browser)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
+    def _open_help_link(self, url):
+        if not QDesktopServices.openUrl(url):
+            QMessageBox.warning(
+                self, "Open link", f"Could not open {url.toString()}"
+            )
 
     def _save_cfg(self):
         self.cfg_path.parent.mkdir(parents=True, exist_ok=True)

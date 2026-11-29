@@ -5,16 +5,17 @@
 (*Higher resolution at https://www.youtube.com/watch?v=pw3hKkmbQ-Y*)
 
 Zoomer builds "infinite zoom" videos from a series of images. For each pair
-of consecutive images you mark the same three or four features in both pictures and
-choose the video frame (crop) for each image. Zoomer scales and blends the
-pair so that the camera appears to dive from one image into the next, and
-chains all the pairs into a single video.
+of consecutive images you mark the same three or four features in both
+pictures and choose the video frame (crop) for each image. Zoomer scales and
+blends the pair so that the camera appears to dive from one image into the
+next, and chains all the pairs into a single video.
 
 ![Zoomer interface with the trunk example project loaded](docs/trunk-example-screenshot.png)
 
 ## Features
 
 - Desktop editor built with PyQt6.
+- Help menu with an in-app guide, source-code link and license information.
 - Image list with drag-and-drop, "Add files" and `Del` to remove; images are
   shown with their EXIF orientation applied.
 - Pair editor: two synchronized marker editors (left image: `next_points`,
@@ -22,8 +23,9 @@ chains all the pairs into a single video.
   draggable markers, zoom/pan and "zoom to all / points / frame" shortcuts.
   Choose three points for affine or four points for homography, independently
   for each pair.
-- **Find alignment points**: SIFT feature matching proposes the markers for a
-  pair. It runs in the background and can be interrupted. The result is
+- **Find alignment points**: SIFT feature matching proposes the selected
+  number of markers for a pair. It runs in the background and can be
+  interrupted. The result is
   discarded, with a warning, when the correlation of the two aligned images
   is below the **Correlation threshold** option.
 - New images start with a fixed triangle of markers inside the frame (at
