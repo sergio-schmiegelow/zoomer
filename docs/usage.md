@@ -40,9 +40,11 @@ The window title shows the current project name.
    inset from the frame edges by 10% of the frame's smaller side.
 2. **Edit a pair.** The bottom area edits two consecutive images; their
    names are bold in the list. Use *Previous pair* / *Next pair* to move.
-   - Drag the numbered markers (1 red, 2 green, 3 blue) onto the same three
-     features in both images. The left editor edits `next_points`, the right
-     one `prev_points`.
+   - Choose *3 points* (affine) or *4 points* (homography) for this pair.
+     Drag the numbered markers (1 red, 2 green, 3 blue, 4 yellow) onto the
+     same features in both images. The left editor edits `next_points`, the
+     right one `prev_points`. Avoid duplicate or collinear marker positions
+     when using four points.
    - Drag the frame by its edges to move it; drag the corners to resize it
      while keeping the video aspect ratio.
    - Mouse wheel zooms, dragging empty space pans. The buttons next to each

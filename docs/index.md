@@ -13,11 +13,12 @@ Zoomer creates zoom videos by fusing pairs of images.
 
 1. Every image has a **frame**: the rectangle that becomes the video picture
    when that image is on screen.
-2. For each consecutive pair, three **markers** are placed on the same
-   features in both images (`next_points` on the first image, `prev_points`
-   on the second).
-3. The markers are mapped into video coordinates. The ratio between the mean
-   side length of the two marker triangles is the zoom between the images;
+2. For each consecutive pair, three or four **markers** are placed on the
+   same features in both images (`next_points` on the first image,
+   `prev_points` on the second). Three points use an affine transform;
+   four use a homography.
+3. The markers are mapped into video coordinates. The ratio between their
+   mean pairwise distances is the zoom between the images;
    the ratios are multiplied along the chain to give the cumulative zoom of
    each image.
 4. Video frames are spaced evenly in `log(zoom)` and each one is produced by

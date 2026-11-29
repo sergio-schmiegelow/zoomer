@@ -48,7 +48,7 @@ def mouse_event(kind, position, buttons=Qt.MouseButton.LeftButton):
 
 class TestImageMarkersEditor:
     def test_rejects_wrong_point_count(self, qapp, image_path):
-        with pytest.raises(ValueError, match="three points"):
+        with pytest.raises(ValueError, match="three or four points"):
             widgets.ImageMarkersEditor(
                 str(image_path), (0, 0), 200, 1.0, POINTS[:2]
             )
@@ -66,6 +66,30 @@ class TestImageMarkersEditor:
             (3, 4),
             (5, 6),
         ]
+
+    def test_fourth_marker_is_yellow_and_can_be_dragged(self, editor):
+        editor.set_points([*POINTS, (125, 100)])
+        editor.zoom_all()
+        position = editor.image_to_widget(editor.points[3])
+        image = editor.grab().toImage()
+        assert image.pixelColor(round(position.x()), round(position.y())) == (
+            QColor("#ffe35a")
+        )
+        received = []
+        editor.points_changed.connect(received.append)
+        end = position + QPointF(20, 15)
+        editor.mousePressEvent(
+            mouse_event(QEvent.Type.MouseButtonPress, position)
+        )
+        editor.mouseMoveEvent(mouse_event(QEvent.Type.MouseMove, end))
+        editor.mouseReleaseEvent(
+            mouse_event(
+                QEvent.Type.MouseButtonRelease, end, Qt.MouseButton.NoButton
+            )
+        )
+        assert len(received[-1]) == 4
+        expected = editor.widget_to_image(end)
+        assert received[-1][3] == pytest.approx((expected.x(), expected.y()))
 
     def test_marker_thickness_is_clamped_to_supported_range(self, editor):
         editor.set_marker_thickness(7)

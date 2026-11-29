@@ -1141,6 +1141,7 @@ class ImageFusionEditor(QWidget):
     alpha_range_edited = pyqtSignal(int, object)
     alignment_points_requested = pyqtSignal(int)
     alignment_interrupted = pyqtSignal()
+    point_count_requested = pyqtSignal(int, int)
     auto_alpha_range_toggled = pyqtSignal(bool)
     alpha_range_auto_set = pyqtSignal(int, object)
 
@@ -1148,6 +1149,7 @@ class ImageFusionEditor(QWidget):
         super().__init__(parent)
         self.setObjectName("imageFusionEditor")
         self.auto_alpha_range = True
+        self._alignment_running = False
         self.pair_index = 0
         self.proj_image_entries = []
         self.image_paths = []
@@ -1168,9 +1170,22 @@ class ImageFusionEditor(QWidget):
             "If the result is not good, temporarily resize both frames to "
             "about the same area or adjust the points manually."
         )
+        self.point_count_selector = QComboBox(self)
+        self.point_count_selector.setObjectName("alignmentPointCount")
+        self.point_count_selector.addItem("3 points", 3)
+        self.point_count_selector.addItem("4 points", 4)
+        self.point_count_selector.setToolTip(
+            "Choose affine or homography alignment for this pair."
+        )
+        self.point_count_selector.currentIndexChanged.connect(
+            lambda _index: self.point_count_requested.emit(
+                self.pair_index, self.point_count_selector.currentData()
+            )
+        )
         self.navigation.addWidget(self.previous_button)
         self.navigation.addStretch(1)
         self.navigation.addWidget(self.pair_label)
+        self.navigation.addWidget(self.point_count_selector)
         self.navigation.addWidget(self.find_alignment_button)
         self.navigation.addStretch(1)
         self.navigation.addWidget(self.next_button)
@@ -1344,12 +1359,16 @@ class ImageFusionEditor(QWidget):
         self._emit_fusion_preview_request()
 
     def set_alignment_running(self, running):
+        self._alignment_running = bool(running)
         self.alignment_banner.setVisible(running)
         if running:
             self.alignment_spinner.start()
         else:
             self.alignment_spinner.stop()
         self.find_alignment_button.setEnabled(
+            not running and len(self.proj_image_entries) > 1
+        )
+        self.point_count_selector.setEnabled(
             not running and len(self.proj_image_entries) > 1
         )
         self.previous_button.setEnabled(not running and self.pair_index > 0)
@@ -1372,11 +1391,19 @@ class ImageFusionEditor(QWidget):
             self.previous_button.setEnabled(False)
             self.next_button.setEnabled(False)
             self.find_alignment_button.setEnabled(False)
+            self.point_count_selector.setEnabled(False)
             self.fusion_step_slider.setEnabled(False)
             self.alpha_range_slider.setEnabled(False)
             return
 
         self.pair_index = max(0, min(pair_index, pair_count - 1))
+        count = len(proj_image_entries[self.pair_index]["next_points"])
+        self.point_count_selector.blockSignals(True)
+        self.point_count_selector.setCurrentIndex(
+            self.point_count_selector.findData(count)
+        )
+        self.point_count_selector.blockSignals(False)
+        self.point_count_selector.setEnabled(not self._alignment_running)
         alpha_range = proj_image_entries[self.pair_index].get(
             "alpha_range", [0.0, 1.0]
         )
@@ -1391,7 +1418,7 @@ class ImageFusionEditor(QWidget):
         self.pair_label.setText(f"Pair {self.pair_index + 1} / {pair_count}")
         self.previous_button.setEnabled(self.pair_index > 0)
         self.next_button.setEnabled(self.pair_index < pair_count - 1)
-        self.find_alignment_button.setEnabled(True)
+        self.find_alignment_button.setEnabled(not self._alignment_running)
         for offset, points_field in ((0, "next_points"), (1, "prev_points")):
             entry_index = self.pair_index + offset
             entry = proj_image_entries[entry_index]
@@ -1837,8 +1864,8 @@ class ImageMarkersEditor(QWidget):
         self.frame_aspect_ratio = float(frame_aspect_ratio)
         if self.frame_width <= 0 or self.frame_aspect_ratio <= 0:
             raise ValueError("Frame width and aspect ratio must be positive")
-        if len(points) != 3:
-            raise ValueError("Exactly three points are required")
+        if len(points) not in (3, 4):
+            raise ValueError("Exactly three or four points are required")
         self.points = [
             QPointF(float(point[0]), float(point[1])) for point in points
         ]
@@ -1871,8 +1898,8 @@ class ImageMarkersEditor(QWidget):
         self.update()
 
     def set_points(self, points):
-        if len(points) != 3:
-            raise ValueError("Exactly three points are required")
+        if len(points) not in (3, 4):
+            raise ValueError("Exactly three or four points are required")
         self.points = [
             QPointF(float(point[0]), float(point[1])) for point in points
         ]
@@ -2085,6 +2112,7 @@ class ImageMarkersEditor(QWidget):
             QColor("#ff7777"),
             QColor("#75e695"),
             QColor("#78aaff"),
+            QColor("#ffe35a"),
         )
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         for point, color in zip(self.points, point_colors):
@@ -2202,7 +2230,15 @@ class ImageMarkersEditor(QWidget):
     def _set_hover_cursor(self, position):
         handle = self._frame_handle_at(position)
         if handle == "center":
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            marker_radius = (
+                CROSS_SIZE - 4
+            ) / 2 + 2.5 * self.cfg_marker_thickness
+            cursor = (
+                Qt.CursorShape.PointingHandCursor
+                if self._point_at(position, marker_radius) is not None
+                else Qt.CursorShape.OpenHandCursor
+            )
+            self.setCursor(cursor)
             return
         if handle in ("top-left", "bottom-right"):
             self.setCursor(Qt.CursorShape.SizeFDiagCursor)
@@ -2222,6 +2258,19 @@ class ImageMarkersEditor(QWidget):
         else:
             self.setCursor(Qt.CursorShape.OpenHandCursor)
 
+    def _point_at(self, position, tolerance):
+        nearest = min(
+            range(len(self.points)),
+            key=lambda index: (
+                self.image_to_widget(self.points[index]) - position
+            ).manhattanLength(),
+        )
+        if (
+            self.image_to_widget(self.points[nearest]) - position
+        ).manhattanLength() <= tolerance:
+            return nearest
+        return None
+
     def _set_frame_width(self, width, edge):
         minimum_width = 1.0
         width = max(minimum_width, width)
@@ -2239,7 +2288,16 @@ class ImageMarkersEditor(QWidget):
         position = event.position()
         self._last_mouse_position = position
         handle = self._frame_handle_at(position)
-        if handle == "center":
+        marker_radius = (CROSS_SIZE - 4) / 2 + 2.5 * self.cfg_marker_thickness
+        center_point = (
+            self._point_at(position, marker_radius)
+            if handle == "center"
+            else None
+        )
+        if center_point is not None:
+            self._drag_mode = "point"
+            self._drag_point = center_point
+        elif handle == "center":
             self._drag_mode = "frame-move"
         elif handle in (
             "top-left",
@@ -2250,15 +2308,8 @@ class ImageMarkersEditor(QWidget):
             self._drag_mode = "frame-resize"
             self._drag_corner = handle
         else:
-            nearest_point = min(
-                range(len(self.points)),
-                key=lambda index: (
-                    self.image_to_widget(self.points[index]) - position
-                ).manhattanLength(),
-            )
-            if (
-                self.image_to_widget(self.points[nearest_point]) - position
-            ).manhattanLength() <= CROSS_SIZE:
+            nearest_point = self._point_at(position, CROSS_SIZE)
+            if nearest_point is not None:
                 self._drag_mode = "point"
                 self._drag_point = nearest_point
             elif handle:

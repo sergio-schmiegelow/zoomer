@@ -122,7 +122,10 @@ class _AlignmentJob(QThread):
 
     def run(self):
         try:
-            self.aligned = bool(auto_align_images(self.proj_data, 0))
+            num_points = len(self.proj_data["images_data"][0]["next_points"])
+            self.aligned = bool(
+                auto_align_images(self.proj_data, 0, num_points)
+            )
             if self.aligned:
                 self.correlation = calculate_pair_correlation(
                     self.proj_data, 0
@@ -761,6 +764,9 @@ class MainApp(QMainWindow):
         self.image_fusion_editor.alignment_interrupted.connect(
             self._interrupt_alignment
         )
+        self.image_fusion_editor.point_count_requested.connect(
+            self._set_pair_point_count
+        )
         self.image_files_and_preview_area.preview_area.video_preview.export_interrupted.connect(
             self._interrupt_video_export
         )
@@ -1032,6 +1038,7 @@ class MainApp(QMainWindow):
             self._record_history()
         self.proj_image_entries = updated_entries
         self.proj_data["images_data"] = updated_entries
+        self._normalize_pair_points()
         self._normalize_boundary_points()
         if removed:
             message = (
@@ -1144,6 +1151,61 @@ class MainApp(QMainWindow):
             self.proj_image_entries[-1]["next_points"] = None
             changed = True
         return changed
+
+    @staticmethod
+    def _points_with_count(points, count):
+        if len(points) not in (3, 4) or count not in (3, 4):
+            raise ValueError("Alignment requires 3 or 4 points")
+        result = [[float(x), float(y)] for x, y in points[:count]]
+        if count == 4 and len(result) == 3:
+            result.append(
+                [
+                    0.2 * result[0][axis]
+                    + 0.6 * result[1][axis]
+                    + 0.2 * result[2][axis]
+                    for axis in range(2)
+                ]
+            )
+        return result
+
+    def _normalize_pair_points(self):
+        for index in range(len(self.proj_image_entries) - 1):
+            first = self.proj_image_entries[index]
+            second = self.proj_image_entries[index + 1]
+            points0 = first.get("next_points")
+            points1 = second.get("prev_points")
+            count = (
+                len(points0)
+                if points0 is not None
+                else (len(points1) if points1 is not None else 3)
+            )
+            for entry, field, points in (
+                (first, "next_points", points0),
+                (second, "prev_points", points1),
+            ):
+                if points is None:
+                    (x0, y0), (x1, y1) = entry["frame"]
+                    points = self._initial_alignment_triangle(
+                        x0, y0, x1 - x0, y1 - y0
+                    )
+                if entry.get(field) is None or len(points) != count:
+                    entry[field] = self._points_with_count(points, count)
+
+    def _set_pair_point_count(self, index, count):
+        if not 0 <= index < len(self.proj_image_entries) - 1:
+            return
+        first = self.proj_image_entries[index]
+        second = self.proj_image_entries[index + 1]
+        if len(first["next_points"]) == count:
+            return
+        points0 = self._points_with_count(first["next_points"], count)
+        points1 = self._points_with_count(second["prev_points"], count)
+        self._edit_burst_timer.stop()
+        self._record_history()
+        first["next_points"] = points0
+        second["prev_points"] = points1
+        self.save_autosave()
+        self._show_pair(index)
 
     def _new_image_entry(self, image_path):
         image_object = ImageClass(str(image_path))

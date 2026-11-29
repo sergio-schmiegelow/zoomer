@@ -45,13 +45,18 @@ paths cannot cross drives.
 | `video_data.format` | Output container extension, selected from formats probed by the active OpenCV installation (default `"avi"`) |
 | `images_data[].image` | Image path |
 | `images_data[].frame` | `[[x0, y0], [x1, y1]]` crop in image pixels, with the video aspect ratio |
-| `images_data[].next_points` | Three `[x, y]` markers matched with the next image; `null` on the last image |
-| `images_data[].prev_points` | Three markers matched with the previous image; `null` on the first image |
+| `images_data[].next_points` | Three or four `[x, y]` markers matched with the next image; `null` on the last image |
+| `images_data[].prev_points` | Three or four markers matched with the previous image; `null` on the first image |
 | `images_data[].alpha_range` | Optional `[start, end]` in `0..1` (default `[0.0, 1.0]`) stored on the first image of a pair |
 
 Move the project file together with its images, preserving their relative
 locations. Saving under a different name or in a different folder recalculates
 the image paths; images themselves are not copied.
+
+For each pair, the first image's `next_points` and the second image's
+`prev_points` must have the same count. Each pair can independently use three
+points (affine) or four points (homography). Existing three-point projects
+remain supported.
 
 Each duration is converted separately to a whole number of frames by
 truncating `FPS * seconds`. Preview and export include the two pauses.

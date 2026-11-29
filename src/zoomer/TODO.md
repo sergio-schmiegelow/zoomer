@@ -17,8 +17,6 @@
     * Fusion options
       * linear
       * log
-* 4 alignment points
-  * Uses homographic transform instead of affine
 * N (>4) alingnment points
   * Uses Delaunay Triangulation and & Voronoi Diagram (https://learnopencv.com/delaunay-triangulation-and-voronoi-diagram-using-opencv-c-python/)
 * Image rotation:

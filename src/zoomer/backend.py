@@ -134,9 +134,31 @@ class ImageClass:
 
 
 # -------------------------------------------------------------------------
+def _validate_pair_points(proj_data: dict) -> None:
+    entries = proj_data["images_data"]
+    for index in range(len(entries) - 1):
+        points0 = entries[index].get("next_points")
+        points1 = entries[index + 1].get("prev_points")
+        if (
+            not isinstance(points0, (list, tuple, np.ndarray))
+            or not isinstance(points1, (list, tuple, np.ndarray))
+            or len(points0) not in (3, 4)
+            or len(points0) != len(points1)
+            or any(
+                not isinstance(point, (list, tuple, np.ndarray))
+                or len(point) != 2
+                for point in (*points0, *points1)
+            )
+        ):
+            raise ValueError(
+                f"Pair {index + 1} must have matching sets of 3 or 4 points"
+            )
+
+
 def load_project(filename: str) -> dict:
     with open(filename, "r") as f:
         proj_data = json.load(f)
+    _validate_pair_points(proj_data)
     project_directory = Path(filename).resolve().parent
     for image_data in proj_data["images_data"]:
         # Relative image paths are relative to the project file
@@ -147,6 +169,7 @@ def load_project(filename: str) -> dict:
 
 # -------------------------------------------------------------------------
 def save_project(filename: str, proj_data: dict) -> None:
+    _validate_pair_points(proj_data)
     project_directory = Path(filename).resolve().parent
     proj_data_copy = dict(proj_data)
     proj_data_copy["images_data"] = []
@@ -177,17 +200,25 @@ class _AffineTransformer:
     def __init__(
         self, start_points: np.ndarray, end_points: np.ndarray
     ) -> None:
+        if len(start_points) != 3 or len(end_points) != 3:
+            raise ValueError(
+                "Start points and end points must have exactly 3 points each."
+            )
         self._start_points = start_points
         self._end_points = end_points
         self.calculate_transform_matrix()
 
     # ---------------------------------------------------------------------
     def set_start_points(self, start_points: np.ndarray) -> None:
+        if len(start_points) != 3:
+            raise ValueError("Start points must have exactly 3 points.")
         self._start_points = start_points
         self.calculate_transform_matrix()
 
     # ---------------------------------------------------------------------
     def set_end_points(self, end_points: np.ndarray) -> None:
+        if len(end_points) != 3:
+            raise ValueError("End points must have exactly 3 points.")
         self._end_points = end_points
         self.calculate_transform_matrix()
 
@@ -251,6 +282,123 @@ class _AffineTransformer:
         return transformed_points[0]
 
 
+def _valid_homography_points(points: np.ndarray) -> bool:
+    points = np.asarray(points, dtype=np.float64)
+    if points.shape != (4, 2) or not np.isfinite(points).all():
+        return False
+    squared_span = max(
+        float(np.sum((points[i] - points[j]) ** 2))
+        for i, j in combinations(range(4), 2)
+    )
+    if squared_span == 0:
+        return False
+    for i, j, k in combinations(range(4), 3):
+        a = points[j] - points[i]
+        b = points[k] - points[i]
+        if abs(a[0] * b[1] - a[1] * b[0]) <= squared_span * 1e-7:
+            return False
+    return True
+
+
+class _HomographyTransformer:
+    def __init__(
+        self, start_points: np.ndarray, end_points: np.ndarray
+    ) -> None:
+        if len(start_points) != 4:
+            raise ValueError("Start points must have exactly 4 points.")
+        if len(end_points) != 4:
+            raise ValueError("End points must have exactly 4 points.")
+        self._start_points = start_points
+        self._end_points = end_points
+        self._transform_matrix = None
+        self.calculate_transform_matrix()
+
+    # ---------------------------------------------------------------------
+    def set_start_points(self, start_points: np.ndarray) -> None:
+        if len(start_points) != 4:
+            raise ValueError("Start points must have exactly 4 points.")
+        self._start_points = start_points
+        self.calculate_transform_matrix()
+
+    # ---------------------------------------------------------------------
+    def set_end_points(self, end_points: np.ndarray) -> None:
+        if len(end_points) != 4:
+            raise ValueError("End points must have exactly 4 points.")
+        self._end_points = end_points
+        self.calculate_transform_matrix()
+
+    # ---------------------------------------------------------------------
+    def calculate_transform_matrix(self) -> None:
+        # Calculate the homographic transformation matrix based on the start
+        # and end points.
+        if not (
+            _valid_homography_points(self._start_points)
+            and _valid_homography_points(self._end_points)
+        ):
+            raise ValueError("Unable to calculate homography for these points")
+        matrix, _mask = cv.findHomography(
+            self._start_points.astype(np.float32),
+            self._end_points.astype(np.float32),
+        )
+        if (
+            matrix is None
+            or not np.isfinite(matrix).all()
+            or np.linalg.matrix_rank(matrix) < 3
+        ):
+            raise ValueError("Unable to calculate homography for these points")
+        self._transform_matrix = matrix
+
+    # ---------------------------------------------------------------------
+    def transformed_image_fills_output_size(
+        self, image: np.ndarray, output_size: np.ndarray
+    ) -> bool:
+        # Check it the transformed image will not leave any blank areas in
+        # the output frame of the specified size.
+        # Get the corners of the image
+        h, w = image.shape[:2]
+        original_img_corners_polygon = np.array(
+            [[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float32
+        )
+        # Transform the corners
+        transformed_img_corners_polygon = cv.perspectiveTransform(
+            np.array([original_img_corners_polygon]), self._transform_matrix
+        )[0]
+        video_corners_polygon = np.array(
+            [
+                [0, 0],
+                [output_size[0], 0],
+                [output_size[0], output_size[1]],
+                [0, output_size[1]],
+            ],
+            dtype=np.float32,
+        )
+        # Check if video_corners_polygon is inside
+        # transformed_img_corners_polygon
+        return _polygon_is_inside_polygon(
+            video_corners_polygon, transformed_img_corners_polygon
+        )
+
+    # ---------------------------------------------------------------------
+    def transform_image(
+        self, image: np.ndarray, output_size: np.ndarray
+    ) -> np.ndarray:
+        # Apply the homographic transformation to an image.
+        self.calculate_transform_matrix()
+        transformed_image = cv.warpPerspective(
+            image, self._transform_matrix, (output_size[0], output_size[1])
+        )
+        return transformed_image
+
+    # ---------------------------------------------------------------------
+    def transform_points(self, points: np.ndarray) -> np.ndarray:
+        # Apply the homographic transformation to a set of points.
+        self.calculate_transform_matrix()
+        transformed_points = cv.perspectiveTransform(
+            np.array([points], dtype=np.float32), self._transform_matrix
+        )
+        return transformed_points[0]
+
+
 # -------------------------------------------------------------------------
 def convert_points_and_frame_to_video_coordinates(
     points: np.ndarray, frame: np.ndarray, video_dims: np.ndarray
@@ -270,7 +418,7 @@ def _convert_img_points_to_video_dimensions(
     points: np.ndarray, frame: np.ndarray, video_dims: np.ndarray
 ) -> np.ndarray:
     # Convert points from the source frame to the destination frame using
-    # an affine transformation.
+    # a transformation.
     frame_affine_points = np.array(
         [frame[0], [frame[1][0], frame[0][1]], frame[1]], dtype=np.float32
     )
@@ -457,6 +605,13 @@ def _create_intermediate_frame(
     check_fill: bool = False,
     interpolation_method: str = "log",
 ) -> np.ndarray:
+    if (
+        points0.ndim != 2
+        or points0.shape != points1.shape
+        or points0.shape[1] != 2
+        or len(points0) not in (3, 4)
+    ):
+        raise ValueError("A pair must have matching sets of 3 or 4 points")
     # Convert the points0 to frame0 coordinates
     video_transformed_points0 = _convert_img_points_to_video_dimensions(
         points0, frame0, video_size
@@ -473,8 +628,10 @@ def _create_intermediate_frame(
         size_alpha,
         interpolation_method,
     )
-    # Create an affine transformer for the first image
-    img_transformer = _AffineTransformer(points0, interpolated_points)
+    transformer = (
+        _AffineTransformer if len(points0) == 3 else _HomographyTransformer
+    )
+    img_transformer = transformer(points0, interpolated_points)
     if check_fill:
         return img_transformer.transformed_image_fills_output_size(
             img0, video_size
@@ -669,10 +826,11 @@ def calculate_pair_correlation(
 
 # -------------------------------------------------------------------------
 def auto_align_images(
-    proj_data: dict, index: int, use_only_frame=True
-) -> np.ndarray:
+    proj_data: dict, index: int, num_points: int, use_only_frame=True
+) -> bool:
     # Perform alignment for the image at the given index in the proj_data.
-    # Returns the aligned points as a numpy array of shape (3, 2).
+    if num_points not in (3, 4):
+        raise ValueError("Alignment requires 3 or 4 points")
     img0 = proj_data["images_data"][index]["image"].get_cv_image()
     img1 = proj_data["images_data"][index + 1]["image"].get_cv_image()
     if use_only_frame:
@@ -682,7 +840,9 @@ def auto_align_images(
         img0 = _extract_video_frame_from_image(img0, frame0, video_dims)
         img1 = _extract_video_frame_from_image(img1, frame1, video_dims)
 
-    img0_next_points, img1_prev_points = sift_alignment(img0, img1)
+    img0_next_points, img1_prev_points = sift_alignment(img0, img1, num_points)
+    if img0_next_points is None or img1_prev_points is None:
+        return False
 
     if use_only_frame:
         img0_next_points = _convert_video_points_to_image_dimensions(
@@ -701,29 +861,41 @@ def select_alingment_points(matches, kp0, kp1, num_points, n_best):
     matches = sorted(matches, key=lambda x: x[0].distance)
     selected_matches = matches[:n_best]
     if len(selected_matches) < num_points:
-        return None, "Not enough matches to select alignment points"
+        return None, None
     indexes = list(range(len(selected_matches)))
     indexes_combinations = list(combinations(indexes, num_points))
     # Create one transformation for each combination of matches
     transformations = []
+    valid_combinations = []
     for combination in indexes_combinations:
-        img0_first_point = kp0[matches[combination[0]][0].queryIdx].pt
-        img1_first_point = kp1[matches[combination[0]][0].trainIdx].pt
-        img0_second_point = kp0[matches[combination[1]][0].queryIdx].pt
-        img1_second_point = kp1[matches[combination[1]][0].trainIdx].pt
-        img0_third_point = kp0[matches[combination[2]][0].queryIdx].pt
-        img1_third_point = kp1[matches[combination[2]][0].trainIdx].pt
-        affine_transform = cv.getAffineTransform(
-            np.array(
-                [img0_first_point, img0_second_point, img0_third_point],
-                dtype=np.float32,
-            ),
-            np.array(
-                [img1_first_point, img1_second_point, img1_third_point],
-                dtype=np.float32,
-            ),
+        points0 = np.array(
+            [kp0[selected_matches[i][0].queryIdx].pt for i in combination],
+            dtype=np.float32,
         )
-        transformations.append(affine_transform.flatten())
+        points1 = np.array(
+            [kp1[selected_matches[i][0].trainIdx].pt for i in combination],
+            dtype=np.float32,
+        )
+        if num_points == 3:
+            matrix = cv.getAffineTransform(points0, points1)
+        else:
+            if not (
+                _valid_homography_points(points0)
+                and _valid_homography_points(points1)
+            ):
+                continue
+            matrix, _mask = cv.findHomography(points0, points1)
+            if (
+                matrix is None
+                or not np.isfinite(matrix).all()
+                or np.linalg.matrix_rank(matrix) < 3
+            ):
+                continue
+        valid_combinations.append(combination)
+        transformations.append(matrix.flatten())
+    if not valid_combinations:
+        return None, None
+    indexes_combinations = valid_combinations
     # Drop the combination furthest from the average transformation
     # until only one remains
     while len(indexes_combinations) > 1:
@@ -745,7 +917,7 @@ def select_alingment_points(matches, kp0, kp1, num_points, n_best):
 
 
 # -------------------------------------------------------------------------
-def sift_alignment(img0, img1) -> np.ndarray:
+def sift_alignment(img0, img1, num_points) -> np.ndarray:
     # Perform SIFT feature detection and matching between img0 and img1.
     # Return the matched points for alignment or none if not enough matches
     # are found.
@@ -756,14 +928,15 @@ def sift_alignment(img0, img1) -> np.ndarray:
 
     matcher = cv.BFMatcher()
     matches = matcher.knnMatch(des0, des1, k=2)
-    if len(matches) < 3:
+    matches = [match for match in matches if match]
+    if len(matches) < num_points:
         print("DEBUG - Not enough matches found.")
         return None, None
-    return select_alingment_points(matches, kp0, kp1, 3, 15)
+    return select_alingment_points(matches, kp0, kp1, num_points, 15)
 
 
 # -------------------------------------------------------------------------
-def orb_alignment(img0, img1) -> np.ndarray:
+def orb_alignment(img0, img1, num_points) -> np.ndarray:
     # Perform ORB feature detection and matching between img0 and img1.
     # Return the matched points for alignment or none if not enough matches
     # are found.
@@ -777,26 +950,16 @@ def orb_alignment(img0, img1) -> np.ndarray:
     )
     matches = matcher.match(des0, des1, None)
 
-    if len(matches) < 3:
+    if len(matches) < num_points:
         print("DEBUG - Not enough matches found.")
         return None, None
     matches = sorted(matches, key=lambda x: x.distance)
 
-    img0_first_point = kp0[matches[0].queryIdx].pt
-    img1_first_point = kp1[matches[0].trainIdx].pt
-    img0_second_point = kp0[matches[1].queryIdx].pt
-    img1_second_point = kp1[matches[1].trainIdx].pt
-    img0_third_point = kp0[matches[2].queryIdx].pt
-    img1_third_point = kp1[matches[2].trainIdx].pt
+    img0_points = [kp0[matches[i].queryIdx].pt for i in range(num_points)]
+    img1_points = [kp1[matches[i].trainIdx].pt for i in range(num_points)]
 
-    img0_next_points = np.array(
-        [img0_first_point, img0_second_point, img0_third_point],
-        dtype=np.float32,
-    )
-    img1_prev_points = np.array(
-        [img1_first_point, img1_second_point, img1_third_point],
-        dtype=np.float32,
-    )
+    img0_next_points = np.array(img0_points, dtype=np.float32)
+    img1_prev_points = np.array(img1_points, dtype=np.float32)
 
     return img0_next_points, img1_prev_points
 

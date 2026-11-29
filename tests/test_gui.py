@@ -1,3 +1,4 @@
+import copy
 import json
 import shutil
 import time
@@ -1251,14 +1252,88 @@ class TestVideoExport:
 
 
 class TestAlignment:
-    def fake_alignment(self, proj, index):
+    def fake_alignment(self, proj, index, num_points):
+        points0 = [[1, 2], [3, 4], [5, 6], [7, 8]][:num_points]
+        points1 = [[7, 8], [9, 10], [11, 12], [13, 14]][:num_points]
         proj["images_data"][index]["next_points"] = np.array(
-            [[1, 2], [3, 4], [5, 6]], dtype=np.float32
+            points0, dtype=np.float32
         )
         proj["images_data"][index + 1]["prev_points"] = np.array(
-            [[7, 8], [9, 10], [11, 12]], dtype=np.float32
+            points1, dtype=np.float32
         )
         return True
+
+    def test_point_count_is_per_pair_undoable_and_saved(
+        self, window, tmp_path
+    ):
+        editor = window.image_fusion_editor
+        entries = window.proj_image_entries
+        original0 = copy.deepcopy(entries[0]["next_points"])
+        original1 = copy.deepcopy(entries[1]["prev_points"])
+        editor.point_count_selector.setCurrentIndex(1)
+        assert entries[0]["next_points"][:3] == original0
+        assert entries[1]["prev_points"][:3] == original1
+        assert len(entries[0]["next_points"]) == 4
+        assert len(entries[1]["prev_points"]) == 4
+        assert len(entries[1]["next_points"]) == 3
+        assert len(entries[2]["prev_points"]) == 3
+        recovered = load_project(str(tmp_path / gui.AUTOSAVE_FILENAME))
+        assert len(recovered["images_data"][0]["next_points"]) == 4
+
+        window._navigate_pair(1)
+        assert editor.point_count_selector.currentData() == 3
+        window._navigate_pair(0)
+        assert editor.point_count_selector.currentData() == 4
+        window.undo()
+        assert editor.point_count_selector.currentData() == 3
+        window.redo()
+        assert editor.point_count_selector.currentData() == 4
+        assert window.save_project()
+        saved = load_project(str(tmp_path / "demo.zmr"))
+        assert len(saved["images_data"][0]["next_points"]) == 4
+        assert len(saved["images_data"][1]["prev_points"]) == 4
+
+    def test_initial_fourth_marker_can_be_selected(self, window):
+        editor = window.image_fusion_editor
+        editor.point_count_selector.setCurrentIndex(1)
+        QTest.qWait(20)
+        canvas = editor.pair_splitter.widget(0).editor
+        position = canvas.image_to_widget(canvas.points[3]).toPoint()
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=position)
+        assert canvas._drag_mode == "point"
+        assert canvas._drag_point == 3
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=position)
+
+    def test_reordering_keeps_every_pair_consistent(self, window):
+        window.image_fusion_editor.point_count_selector.setCurrentIndex(1)
+        paths = window._paths_for_entries()
+        window._organizer_files_changed([paths[0], paths[2], paths[1]])
+        entries = window.proj_image_entries
+        assert entries[0]["prev_points"] is None
+        assert entries[-1]["next_points"] is None
+        for first, second in zip(entries, entries[1:]):
+            assert len(first["next_points"]) == len(second["prev_points"])
+        assert len(entries[0]["next_points"]) == 4
+        assert len(entries[1]["prev_points"]) == 4
+        assert window.save_project()
+
+    def test_four_point_auto_alignment_receives_pair_count(
+        self, window, monkeypatch
+    ):
+        window.image_fusion_editor.point_count_selector.setCurrentIndex(1)
+        counts = []
+
+        def alignment(proj, index, count):
+            counts.append(count)
+            return self.fake_alignment(proj, index, count)
+
+        monkeypatch.setattr(gui, "auto_align_images", alignment)
+        monkeypatch.setattr(gui, "calculate_pair_correlation", lambda *_: 1.0)
+        window.image_fusion_editor.find_alignment_button.click()
+        QTest.qWait(400)
+        assert counts == [4]
+        assert len(window.proj_image_entries[0]["next_points"]) == 4
+        assert len(window.proj_image_entries[1]["prev_points"]) == 4
 
     def test_low_correlation_result_is_rejected(
         self, window, monkeypatch, no_dialogs
@@ -1292,7 +1367,7 @@ class TestAlignment:
         self, window, monkeypatch, no_dialogs
     ):
         before = [list(p) for p in window.proj_image_entries[0]["next_points"]]
-        monkeypatch.setattr(gui, "auto_align_images", lambda p, i: False)
+        monkeypatch.setattr(gui, "auto_align_images", lambda p, i, n: False)
         window.image_fusion_editor.find_alignment_button.click()
         QTest.qWait(400)
         assert window.proj_image_entries[0]["next_points"] == before
@@ -1300,12 +1375,12 @@ class TestAlignment:
         assert no_dialogs
 
     def test_interrupt_discards_the_result(self, window, monkeypatch):
-        def slow(proj, index):
+        def slow(proj, index, num_points):
             QTest.qWait(0)
             import time
 
             time.sleep(0.3)
-            return self.fake_alignment(proj, index)
+            return self.fake_alignment(proj, index, num_points)
 
         monkeypatch.setattr(gui, "auto_align_images", slow)
         before = [list(p) for p in window.proj_image_entries[0]["next_points"]]

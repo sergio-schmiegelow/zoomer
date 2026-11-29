@@ -113,6 +113,20 @@ class TestProjectFiles:
         loaded = backend.load_project(str(target))
         assert loaded["images_data"][0]["image"].get_image_path() == original
 
+    def test_project_rejects_mismatched_pair_point_counts(
+        self, tmp_path, proj_data
+    ):
+        target = tmp_path / "out.zmr"
+        backend.save_project(str(target), proj_data)
+        saved = json.loads(target.read_text())
+        saved["images_data"][0]["next_points"].append([60, 30])
+        target.write_text(json.dumps(saved))
+        with pytest.raises(ValueError, match="Pair 1.*3 or 4 points"):
+            backend.load_project(str(target))
+        proj_data["images_data"][0]["next_points"].append([60, 30])
+        with pytest.raises(ValueError, match="Pair 1.*3 or 4 points"):
+            backend.save_project(str(target), proj_data)
+
     def test_round_trip(self, tmp_path, proj_data):
         target = tmp_path / "out.zmr"
         backend.save_project(str(target), proj_data)
@@ -159,6 +173,41 @@ class TestInterpolation:
             backend._interpolate_points(
                 self.p0, self.p1, VIDEO_SIZE, 0.5, "cubic"
             )
+
+    def test_four_point_fusion_uses_perspective_transform(self):
+        image = np.random.default_rng(42).integers(
+            0, 256, (90, 160, 3), dtype=np.uint8
+        )
+        points0 = np.array(
+            [[20, 15], [140, 15], [140, 75], [20, 75]], dtype=np.float32
+        )
+        points1 = np.array(
+            [[25, 10], [130, 20], [150, 70], [10, 80]], dtype=np.float32
+        )
+        frame = np.array([[0, 0], [160, 90]], dtype=np.float32)
+        intermediate = backend._interpolate_points(
+            points0, points1, VIDEO_SIZE, 0.5
+        )
+        matrix = cv.getPerspectiveTransform(
+            points0, intermediate.astype(np.float32)
+        )
+        expected = cv.warpPerspective(image, matrix, (160, 90))
+        actual = backend._create_intermediate_frame(
+            VIDEO_SIZE, image, points0, frame, points1, frame, 0.5
+        )
+        assert np.allclose(actual, expected, atol=1)
+
+    @pytest.mark.parametrize(
+        "points",
+        [
+            [[0, 0], [1, 0], [2, 0], [3, 0]],
+            [[0, 0], [1, 0], [2, 0], [0, 1]],
+        ],
+    )
+    def test_degenerate_homography_is_reported(self, points):
+        points = np.array(points, dtype=np.float32)
+        with pytest.raises(ValueError, match="homography"):
+            backend._HomographyTransformer(points, points)
 
 
 def test_points_mean_size_ratio():
@@ -420,7 +469,34 @@ def test_create_blended_frame_blend_extremes_match_inputs(tmp_path):
     assert np.array_equal(first, again)
 
 
-def test_auto_align_images_finds_points_for_identical_images(tmp_path):
+def test_four_point_pair_works_in_preview_and_video(tmp_path):
+    proj = make_proj_data(tmp_path)
+    first = proj["images_data"][0]["next_points"]
+    second = proj["images_data"][1]["prev_points"]
+    for points in (first, second):
+        points.append(
+            [
+                0.2 * points[0][axis]
+                + 0.6 * points[1][axis]
+                + 0.2 * points[2][axis]
+                for axis in range(2)
+            ]
+        )
+    frame = backend.create_blended_frame(proj, 0, 0.5, 0.5)
+    assert frame.shape == (90, 160, 3)
+    steps, mask = backend.get_pair_blend_alpha_range(proj, 0)
+    assert len(steps) == len(mask) > 0
+    assert np.isfinite(backend.calculate_pair_correlation(proj, 0, 0.5))
+    generator = backend.VideoGenerator(proj, "")
+    success, error = generator.perform_video_calculations()
+    assert success, error
+    assert generator.generate_video_frame_on_position(4).shape == frame.shape
+
+
+@pytest.mark.parametrize("num_points", [3, 4])
+def test_auto_align_images_finds_points_for_identical_images(
+    tmp_path, num_points
+):
     paths = write_images(tmp_path, 1) * 2
     width, height = IMAGE_SIZE
     entries = [
@@ -434,8 +510,19 @@ def test_auto_align_images_finds_points_for_identical_images(tmp_path):
         "video_data": {"size": [width, height]},
         "images_data": entries,
     }
-    assert backend.auto_align_images(proj, 0)
+    assert backend.auto_align_images(proj, 0, num_points)
     next_points = np.asarray(entries[0]["next_points"])
     prev_points = np.asarray(entries[1]["prev_points"])
-    assert next_points.shape == prev_points.shape == (3, 2)
+    assert next_points.shape == prev_points.shape == (num_points, 2)
     assert np.allclose(next_points, prev_points, atol=1.0)
+    if num_points == 4:
+        backend._HomographyTransformer(next_points, prev_points)
+
+
+def test_auto_alignment_with_no_features_leaves_points_unchanged(tmp_path):
+    proj = make_proj_data(tmp_path, count=2)
+    before = proj["images_data"][0]["next_points"]
+    for entry in proj["images_data"]:
+        entry["image"]._cv_image[:] = 0
+    assert not backend.auto_align_images(proj, 0, 4)
+    assert proj["images_data"][0]["next_points"] == before

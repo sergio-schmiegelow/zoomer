@@ -18,18 +18,18 @@ objects it is given); `backend` imports neither.
 | `ImageClass` | Image file wrapper: OpenCV pixels plus a cache slot for the Qt image |
 | `load_project` / `save_project` | Read and write `.zmr` files; image paths are relative to the file when possible, and saving does not mutate the input |
 | `create_blended_frame` | Renders the cross-fade of image `index` and `index + 1` for a `size_alpha` and `blend_alpha` |
-| `auto_align_images` | Crops both frames, matches SIFT features and stores the three best matches as the pair's markers |
+| `auto_align_images` | Crops both frames, matches SIFT features and stores three or four matches as the pair's markers |
 | `get_blend_alpha_range` / `get_pair_blend_alpha_range` | Scan `size_alpha` and return a mask of where both images fill the video frame (the recommended alpha range) |
 | `calculate_pair_correlation` | Correlation of the two transformed images at the centre of the valid alpha range (0.5 if none); used to accept or reject auto-alignment |
 | `VideoGenerator.get_zoom_on_position` | Zoom of a frame relative to the first one, interpolated in log space |
 | `get_supported_video_formats` | Probes common container/FourCC candidates by writing a temporary frame, returning only formats supported by the installed OpenCV build |
 | `VideoGenerator` | `perform_video_calculations()` computes the cumulative zoom and per-frame positions; writer methods encode using the selected `video_data.format` |
 
-Helpers prefixed with an underscore (affine transforms, marker
+Helpers prefixed with an underscore (affine and homography transforms, marker
 interpolation, zoom computation) are internal.
 
-Zoom chain: for each pair the zoom ratio is the mean triangle side of the
-second image's `prev_points` divided by that of the first image's
+Zoom chain: for each pair the zoom ratio is the mean pairwise marker distance
+of the second image's `prev_points` divided by that of the first image's
 `next_points`, both mapped to video coordinates. The cumulative zoom must be
 consistently non-decreasing or non-increasing; otherwise
 `perform_video_calculations()` returns an error message. Frames are linearly
